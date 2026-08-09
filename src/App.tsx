@@ -16,6 +16,25 @@ import {
 } from './domain'
 import { EMPTY_STATE, loadAppState, saveAppState } from './storage'
 import {
+  formatLocalDate,
+  getSessionDemandProfile,
+  inferActivityCategory,
+  isLocalDate,
+  localDateForWeekday,
+  resolveDailySessionByReference,
+  resolveSessionOccurrences,
+  selectTodayOrNextSession,
+  startOfLocalWeek,
+  summarizeWeeklyLoad,
+  toLocalDate,
+} from './training'
+import {
+  AddActivityScreen,
+  QuickLogScreen,
+  SessionDetailScreen,
+  WeekUpdatedScreen,
+} from './trainingScreens'
+import {
   COMPLEMENTARY_ACTIVITIES,
   DOJO_SESSION_TYPES,
   EXPERIENCE_LEVELS,
@@ -24,20 +43,32 @@ import {
   STANCES,
   WEEKDAYS,
   type AppRoute,
+  type AthleteActivity,
+  type AthleteActivityInput,
+  type DailySession,
   type DojoSession,
   type Experiment,
   type FighterProfile,
   type FighteriumState,
   type ProtocolDose,
   type ProtocolSession,
+  type TrainingLogInput,
+  type WeeklyAdjustment,
   type WeeklyProtocol,
 } from './types'
 import {
+  acceptWeeklyAdjustment,
+  addAthleteActivity,
   activateExperiment,
   confirmWeeklyProtocol,
+  createAthleteActivity,
+  declineWeeklyAdjustment,
   initializeFighter,
+  logTraining,
+  reconcileDojoSessions,
   replaceDojoSessions,
   replaceWeeklyProtocol,
+  updateAthleteActivity,
 } from './workflow'
 
 const APP_ROUTES: AppRoute[] = [
@@ -50,6 +81,10 @@ const APP_ROUTES: AppRoute[] = [
   '/lab',
   '/plan',
   '/profile',
+  '/session',
+  '/add-activity',
+  '/quick-log',
+  '/week-updated',
 ]
 
 function readRoute(): AppRoute {
@@ -71,12 +106,29 @@ function getSafeRoute(route: AppRoute, state: FighteriumState): AppRoute {
     return '/dojo-sessions'
   }
   if (route === '/experiment') {
+    if (
+      state.activeExperiment &&
+      state.weeklyProtocol &&
+      (state.weeklyProtocol.confirmedAt ||
+        state.trainingLogs.length > 0 ||
+        state.weeklyAdjustments.length > 0)
+    ) {
+      return state.weeklyProtocol.confirmedAt ? '/lab' : '/week'
+    }
     return route
   }
   if (!state.activeExperiment || !state.weeklyProtocol) {
     return '/experiment'
   }
   if (route === '/week') {
+    return route
+  }
+  if (
+    route === '/session' ||
+    route === '/add-activity' ||
+    route === '/quick-log' ||
+    route === '/week-updated'
+  ) {
     return route
   }
   if (!state.weeklyProtocol.confirmedAt) {
@@ -435,11 +487,21 @@ function createDojoDraft(profile: FighterProfile): DojoSessionDraft {
   }
 }
 
+function createDojoDraftFromSession(
+  session: DojoSession,
+): DojoSessionDraft {
+  const { id: _id, ...draft } = session
+  void _id
+  return draft
+}
+
 type DojoSessionsScreenProps = {
   profile: FighterProfile
   sessions: DojoSession[]
   onChange: (sessions: DojoSession[]) => void
   onContinue: () => void
+  continueLabel?: string
+  initialEditingId?: string
 }
 
 function DojoSessionsScreen({
@@ -447,9 +509,20 @@ function DojoSessionsScreen({
   sessions,
   onChange,
   onContinue,
+  continueLabel = 'Build my first week',
+  initialEditingId,
 }: DojoSessionsScreenProps) {
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [draft, setDraft] = useState<DojoSessionDraft | null>(null)
+  const initialEditingSession = sessions.find(
+    (session) => session.id === initialEditingId,
+  )
+  const [editingId, setEditingId] = useState<string | null>(
+    initialEditingSession?.id ?? null,
+  )
+  const [draft, setDraft] = useState<DojoSessionDraft | null>(() =>
+    initialEditingSession
+      ? createDojoDraftFromSession(initialEditingSession)
+      : null,
+  )
 
   function beginAdd() {
     setEditingId(null)
@@ -457,10 +530,8 @@ function DojoSessionsScreen({
   }
 
   function beginEdit(session: DojoSession) {
-    const { id: _id, ...editableSession } = session
-    void _id
     setEditingId(session.id)
-    setDraft(editableSession)
+    setDraft(createDojoDraftFromSession(session))
   }
 
   function saveDraft(event: FormEvent<HTMLFormElement>) {
@@ -554,7 +625,7 @@ function DojoSessionsScreen({
         onClick={onContinue}
         disabled={!sessions.length || Boolean(draft)}
       >
-        Build my first week
+        {continueLabel}
         <span aria-hidden="true">-&gt;</span>
       </button>
     </ScreenFrame>
@@ -711,51 +782,48 @@ type ComplementaryDraft = Pick<
   'weekday' | 'startTime' | 'durationMinutes' | 'sport' | 'sessionType'
 >
 
-function createComplementaryDraft(): ComplementaryDraft {
-  return {
-    weekday: 'Tuesday',
-    startTime: '18:00',
-    durationMinutes: 40,
-    sport: 'Gym',
-    sessionType: getSupportingSessionType('Gym'),
-  }
-}
-
-function getSupportingSessionType(sport: string): string {
-  const sessionTypes: Record<string, string> = {
-    Gym: 'Strength base',
-    Running: 'Easy aerobic run',
-    Mobility: 'Mobility flow',
-    Recovery: 'Recovery reset',
-    Cycling: 'Easy aerobic ride',
-    Swimming: 'Easy aerobic swim',
-  }
-
-  return sessionTypes[sport] ?? 'Supporting session'
-}
-
 type WeeklyProtocolScreenProps = {
   profile: FighterProfile
   dojoSessions: DojoSession[]
   protocol: WeeklyProtocol
+  athleteActivities: AthleteActivity[]
+  trainingLogs: FighteriumState['trainingLogs']
+  weeklyAdjustments: WeeklyAdjustment[]
+  mode: 'activation' | 'plan'
   onProtocolChange: (protocol: WeeklyProtocol) => void
-  onEditDojo: () => void
+  onEditDojo: (dojoSessionId?: string) => void
+  onAddActivity: () => void
+  onEditActivity: (activityId: string) => void
+  onOpenSession: (session: DailySession) => void
   onConfirm: () => void
+  onReturnToLab: () => void
 }
 
 function WeeklyProtocolScreen({
   profile,
   dojoSessions,
   protocol,
+  athleteActivities,
+  trainingLogs,
+  weeklyAdjustments,
+  mode,
   onProtocolChange,
   onEditDojo,
+  onAddActivity,
+  onEditActivity,
+  onOpenSession,
   onConfirm,
+  onReturnToLab,
 }: WeeklyProtocolScreenProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<ComplementaryDraft | null>(null)
 
   function updateDose(dose: ProtocolDose) {
-    onProtocolChange(generateWeeklyProtocol(profile, dojoSessions, dose))
+    const generated = generateWeeklyProtocol(profile, dojoSessions, dose)
+    onProtocolChange({
+      ...generated,
+      confirmedAt: mode === 'plan' ? protocol.confirmedAt : null,
+    })
     setDraft(null)
     setEditingId(null)
   }
@@ -771,19 +839,44 @@ function WeeklyProtocolScreen({
     })
   }
 
+  function editPlannedSession(session: DailySession) {
+    if (session.origin === 'athlete') {
+      onEditActivity(session.sessionId)
+      return
+    }
+
+    const planned = protocol.sessions.find(
+      (item) => item.id === session.sessionId,
+    )
+    if (!planned) return
+
+    if (planned.source === 'dojo') {
+      onEditDojo(planned.dojoSessionId)
+      return
+    }
+    beginEdit(planned)
+  }
+
   function saveComplementary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft) return
 
     const existing = protocol.sessions.find((session) => session.id === editingId)
+    if (!existing || existing.source === 'dojo') return
     const nextSession: ProtocolSession = {
-      id: existing?.id ?? createId('complementary'),
+      id: existing.id,
       source: 'complementary',
       ...draft,
       rationale:
-        existing?.rationale ??
-        `Athlete-added work to support ${profile.primaryMartialArt}.`,
-      demanding: !['Mobility', 'Recovery'].includes(draft.sport),
+        draft.sport === existing.sport &&
+        draft.sessionType === existing.sessionType
+          ? existing.rationale
+          : `Customized by you to fit this week's ${profile.primaryMartialArt} training.`,
+      demanding:
+        getSessionDemandProfile(
+          inferActivityCategory(draft.sport, 'recommendation'),
+          draft.sessionType,
+        ).overallDemand !== 'low',
     }
     const sessions = editingId
       ? protocol.sessions.map((session) =>
@@ -794,7 +887,7 @@ function WeeklyProtocolScreen({
       refreshRecoveryNote({
         ...protocol,
         sessions: sortProtocolSessions(sessions),
-        confirmedAt: null,
+        confirmedAt: mode === 'plan' ? protocol.confirmedAt : null,
       }),
     )
     setEditingId(null)
@@ -806,16 +899,27 @@ function WeeklyProtocolScreen({
       refreshRecoveryNote({
         ...protocol,
         sessions: protocol.sessions.filter((session) => session.id !== id),
-        confirmedAt: null,
+        confirmedAt: mode === 'plan' ? protocol.confirmedAt : null,
       }),
     )
   }
 
+  const today = toLocalDate()
+  const weekStart = startOfLocalWeek(today)
+  const occurrences = resolveSessionOccurrences({
+    protocol,
+    athleteActivities,
+    trainingLogs,
+    weeklyAdjustments,
+    anchorDate: today,
+    includeNextWeek: false,
+  })
+
   return (
     <ScreenFrame
-      eyebrow="Activation / 04"
+      eyebrow={mode === 'activation' ? 'Activation / 04' : 'Weekly Protocol'}
       title={<>Shape your <span>Weekly Protocol.</span></>}
-      description="Your Dojo Sessions are fixed in cyan. The green recommendations are yours to move, shorten, or remove."
+      description="Dojo Sessions stay fixed unless you edit their schedule. Recommendations and athlete-added work remain under your control."
       size="wide"
     >
       <div className="protocol-controls">
@@ -837,19 +941,20 @@ function WeeklyProtocolScreen({
           </div>
         </fieldset>
         <div className="protocol-actions">
-          <button className="text-action" type="button" onClick={onEditDojo}>
+          <button
+            className="text-action"
+            type="button"
+            onClick={() => onEditDojo()}
+          >
             Edit dojo schedule
           </button>
           {!draft && (
             <button
               className="outline-action"
               type="button"
-              onClick={() => {
-                setEditingId(null)
-                setDraft(createComplementaryDraft())
-              }}
+              onClick={onAddActivity}
             >
-              + Add a session
+              + Add activity
             </button>
           )}
         </div>
@@ -877,8 +982,9 @@ function WeeklyProtocolScreen({
 
       <div className="week-grid">
         {WEEKDAYS.map((day) => {
-          const daySessions = protocol.sessions.filter(
-            (session) => session.weekday === day,
+          const date = localDateForWeekday(weekStart, day)
+          const daySessions = occurrences.filter(
+            (session) => session.date === date,
           )
           return (
             <section className="day-column" key={day} aria-label={day}>
@@ -886,33 +992,52 @@ function WeeklyProtocolScreen({
               {!daySessions.length && <span className="rest-day">Open</span>}
               {daySessions.map((session) => (
                 <article
-                  className={`protocol-card protocol-card--${session.source}`}
+                  className={`protocol-card protocol-card--${session.origin}`}
                   key={session.id}
                 >
                   <p className="session-source">
-                    {session.source === 'dojo'
+                    {session.origin === 'dojo'
                       ? 'Dojo Session'
-                      : 'Recommended'}
+                      : session.origin === 'athlete'
+                        ? 'Athlete-added'
+                        : 'Fighterium recommendation'}
                   </p>
                   <strong>{session.sport}</strong>
                   <span>
-                    {session.startTime} · {session.durationMinutes} min
+                    {session.startTime ?? 'Flexible'} ·{' '}
+                    {session.expectedDurationMinutes} min
                   </span>
                   <small>{session.sessionType}</small>
-                  <p>{session.rationale}</p>
-                  {session.source === 'complementary' && (
-                    <div className="card-actions">
-                      <button type="button" onClick={() => beginEdit(session)}>
-                        Edit
-                      </button>
+                  <p>{session.purpose}</p>
+                  {session.isCompleted && (
+                    <span className="completion-pill">Completed</span>
+                  )}
+                  <div className="card-actions">
+                    <button type="button" onClick={() => onOpenSession(session)}>
+                      {session.isCompleted
+                        ? 'View session'
+                        : session.date <= today
+                          ? 'Log training'
+                          : 'View session'}
+                    </button>
+                    {!session.isCompleted && (
                       <button
                         type="button"
-                        onClick={() => removeComplementary(session.id)}
+                        onClick={() => editPlannedSession(session)}
                       >
-                        Delete
+                        Edit
                       </button>
-                    </div>
-                  )}
+                    )}
+                    {session.origin === 'recommendation' &&
+                      !session.isCompleted && (
+                        <button
+                          type="button"
+                          onClick={() => removeComplementary(session.sessionId)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                  </div>
                 </article>
               ))}
             </section>
@@ -923,10 +1048,10 @@ function WeeklyProtocolScreen({
       <button
         className="primary-action flow-primary"
         type="button"
-        onClick={onConfirm}
+        onClick={mode === 'activation' ? onConfirm : onReturnToLab}
         disabled={Boolean(draft)}
       >
-        Confirm my week
+        {mode === 'activation' ? 'Confirm my week' : 'Return to The Lab'}
         <span aria-hidden="true">-&gt;</span>
       </button>
     </ScreenFrame>
@@ -960,26 +1085,25 @@ function ComplementarySessionForm({
       <h2>{isEditing ? 'Edit supporting session' : 'Add a session'}</h2>
       <div className="field">
         <label htmlFor="protocol-sport">Sport or activity</label>
-        <select
+        <input
           id="protocol-sport"
+          type="text"
           value={draft.sport}
-          onChange={(event) => {
-            const sport = event.target.value
-            onChange({
-              ...draft,
-              sport,
-              sessionType: getSupportingSessionType(sport),
-            })
-          }}
-        >
-          {['Gym', 'Running', 'Mobility', 'Recovery', 'Cycling', 'Swimming'].map(
-            (sport) => (
-              <option value={sport} key={sport}>
-                {sport}
-              </option>
-            ),
-          )}
-        </select>
+          onChange={(event) => update('sport', event.target.value)}
+          placeholder="Running, gym, football, martial arts…"
+          required
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="protocol-session-type">Session type or focus</label>
+        <input
+          id="protocol-session-type"
+          type="text"
+          value={draft.sessionType}
+          onChange={(event) => update('sessionType', event.target.value)}
+          placeholder="Easy run, lower body, technique…"
+          required
+        />
       </div>
       <SelectField
         id="protocol-weekday"
@@ -1059,30 +1183,18 @@ function LabNavigation({ active, onNavigate }: LabNavigationProps) {
   )
 }
 
-function getNextSession(protocol: WeeklyProtocol): ProtocolSession | null {
-  if (!protocol.sessions.length) return null
+type TrainingReturnContext = 'lab' | 'plan' | 'week'
 
-  const today = new Date()
-  const mondayIndex = (today.getDay() + 6) % 7
-  const currentMinutes = today.getHours() * 60 + today.getMinutes()
-  const sorted = sortProtocolSessions(protocol.sessions)
-  const upcoming = sorted
-    .map((session) => {
-      const dayIndex = WEEKDAYS.indexOf(session.weekday)
-      const [hours, minutes] = session.startTime.split(':').map(Number)
-      let dayOffset = (dayIndex - mondayIndex + 7) % 7
-      if (dayOffset === 0 && hours * 60 + minutes < currentMinutes) {
-        dayOffset = 7
-      }
-      return { session, dayOffset }
-    })
-    .sort((left, right) =>
-      left.dayOffset === right.dayOffset
-        ? left.session.startTime.localeCompare(right.session.startTime)
-        : left.dayOffset - right.dayOffset,
-    )
-
-  return upcoming[0]?.session ?? null
+function sessionQuery(
+  session: DailySession,
+  from: TrainingReturnContext = 'lab',
+): string {
+  const params = new URLSearchParams({
+    session: session.sessionId,
+    date: session.date,
+    from,
+  })
+  return `?${params.toString()}`
 }
 
 type LabDashboardProps = {
@@ -1092,45 +1204,122 @@ type LabDashboardProps = {
     weeklyProtocol: WeeklyProtocol
   }
   onNavigate: (route: AppRoute) => void
+  onOpenSession: (session: DailySession) => void
+  onLogSession: (session: DailySession) => void
+  onAddActivity: () => void
+  persistenceError: string
 }
 
-function LabDashboard({ state, onNavigate }: LabDashboardProps) {
-  const nextSession = getNextSession(state.weeklyProtocol)
+function LabDashboard({
+  state,
+  onNavigate,
+  onOpenSession,
+  onLogSession,
+  onAddActivity,
+  persistenceError,
+}: LabDashboardProps) {
+  const now = new Date()
+  const today = toLocalDate(now)
+  const weekStart = startOfLocalWeek(today)
+  const occurrences = resolveSessionOccurrences({
+    protocol: state.weeklyProtocol,
+    athleteActivities: state.athleteActivities,
+    trainingLogs: state.trainingLogs,
+    weeklyAdjustments: state.weeklyAdjustments,
+    anchorDate: now,
+  })
+  const featuredSession = selectTodayOrNextSession(occurrences, now)
+  const isTrainingToday = featuredSession?.date === today
+
+  function originLabel(session: DailySession): string {
+    if (session.origin === 'dojo') return 'Dojo Session'
+    if (session.origin === 'athlete') return 'Athlete-added'
+    return 'Fighterium recommendation'
+  }
 
   return (
     <div className="dashboard-shell">
+      {persistenceError && (
+        <p className="app-error" role="alert">
+          {persistenceError}
+        </p>
+      )}
       <main className="dashboard" id="main-content">
         <header className="dashboard__welcome">
           <p className="eyebrow">The Lab is ready</p>
           <h1>
             Good work, <span>{state.profile.name}.</span>
           </h1>
-          <p>
-            Your week is set. Use it as a guide, then adjust it when your body
-            or schedule asks for something different.
-          </p>
+          <time className="dashboard__date" dateTime={today}>
+            {formatLocalDate(today)}
+          </time>
         </header>
 
         <section className="dashboard-grid">
-          <article className="dashboard-card dashboard-card--next">
-            <p className="section-label">Next session</p>
-            {nextSession ? (
+          <article className="dashboard-card dashboard-card--next daily-training-card">
+            <p className="section-label">
+              {isTrainingToday ? "Today's training" : 'Recovery today'}
+            </p>
+            {featuredSession ? (
               <>
-                <span className={`source-pill source-pill--${nextSession.source}`}>
-                  {nextSession.source === 'dojo'
-                    ? 'Dojo Session'
-                    : 'Weekly Protocol'}
+                {!isTrainingToday && (
+                  <p className="recovery-day-copy">
+                    Recovery is training too. Give today enough space to absorb
+                    the work and reduce injury risk.
+                  </p>
+                )}
+                <span
+                  className={`source-pill source-pill--${featuredSession.origin}`}
+                >
+                  {originLabel(featuredSession)}
                 </span>
-                <h2>{nextSession.sport}</h2>
+                <h2>{featuredSession.sport}</h2>
                 <p>
-                  {nextSession.weekday} · {nextSession.startTime} ·{' '}
-                  {nextSession.durationMinutes} min
+                  <time dateTime={featuredSession.date}>
+                    {formatLocalDate(featuredSession.date)}
+                  </time>{' '}
+                  · {featuredSession.startTime ?? 'Flexible'} ·{' '}
+                  {featuredSession.expectedDurationMinutes} min
                 </p>
-                <small>{nextSession.sessionType}</small>
+                <small>{featuredSession.sessionType}</small>
+                <p className="daily-training-card__purpose">
+                  {featuredSession.purpose}
+                </p>
+                {featuredSession.isCompleted ? (
+                  <p className="training-complete-status" role="status">
+                    <strong>Session complete</strong>
+                  </p>
+                ) : (
+                  <button
+                    className="primary-action daily-training-card__action"
+                    type="button"
+                    onClick={() =>
+                      isTrainingToday
+                        ? onLogSession(featuredSession)
+                        : onOpenSession(featuredSession)
+                    }
+                  >
+                    {isTrainingToday ? 'Log training' : 'View session'}
+                    <span aria-hidden="true">-&gt;</span>
+                  </button>
+                )}
               </>
             ) : (
-              <p>Your week is open.</p>
+              <>
+                <h2>Recovery day</h2>
+                <p>
+                  Your week is open. Easy movement, food, and sleep all help
+                  prepare the next quality session.
+                </p>
+              </>
             )}
+            <button
+              className="outline-action daily-training-card__secondary"
+              type="button"
+              onClick={onAddActivity}
+            >
+              Add activity
+            </button>
           </article>
 
           <article className="dashboard-card">
@@ -1147,8 +1336,9 @@ function LabDashboard({ state, onNavigate }: LabDashboardProps) {
                   <span>{day.slice(0, 1)}</span>
                   <strong>
                     {
-                      state.weeklyProtocol.sessions.filter(
-                        (session) => session.weekday === day,
+                      occurrences.filter(
+                        (session) =>
+                          session.date === localDateForWeekday(weekStart, day),
                       ).length
                     }
                   </strong>
@@ -1174,6 +1364,7 @@ type ProfileScreenProps = {
   profile: FighterProfile
   dojoSessionCount: number
   onNavigate: (route: AppRoute) => void
+  onEditDojo: () => void
   onReset: () => void
 }
 
@@ -1181,6 +1372,7 @@ function ProfileScreen({
   profile,
   dojoSessionCount,
   onNavigate,
+  onEditDojo,
   onReset,
 }: ProfileScreenProps) {
   return (
@@ -1207,7 +1399,7 @@ function ProfileScreen({
           <button
             className="outline-action"
             type="button"
-            onClick={() => onNavigate('/dojo-sessions')}
+            onClick={onEditDojo}
           >
             Edit Dojo Sessions
           </button>
@@ -1230,20 +1422,24 @@ function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     getSafeRoute(readRoute(), loadAppState()),
   )
+  const [search, setSearch] = useState(() => window.location.search)
   const [persistenceError, setPersistenceError] = useState('')
 
   function navigate(
     nextRoute: AppRoute,
     replace = false,
     routeState = state,
+    nextSearch = '',
   ) {
     const safeRoute = getSafeRoute(nextRoute, routeState)
+    const destination = `${safeRoute}${nextSearch}`
     if (replace) {
-      window.history.replaceState({}, '', safeRoute)
+      window.history.replaceState(window.history.state ?? {}, '', destination)
     } else {
-      window.history.pushState({}, '', safeRoute)
+      window.history.pushState({ fighteriumFrom: route }, '', destination)
     }
     setRoute(safeRoute)
+    setSearch(nextSearch)
     window.scrollTo({ top: 0 })
   }
 
@@ -1260,10 +1456,58 @@ function App() {
   }
 
   useEffect(() => {
-    const handlePopState = () => setRoute(getSafeRoute(readRoute(), state))
+    const handlePopState = () => {
+      setRoute(getSafeRoute(readRoute(), state))
+      setSearch(window.location.search)
+    }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [state])
+
+  const searchParams = new URLSearchParams(search)
+  const returnContext = searchParams.get('from')
+  const returnRoute: AppRoute =
+    returnContext === 'week'
+      ? '/week'
+      : returnContext === 'plan'
+        ? '/plan'
+        : returnContext === 'profile'
+          ? '/profile'
+        : '/lab'
+  const trainingReturnContext: TrainingReturnContext =
+    returnContext === 'week' || returnContext === 'plan'
+      ? returnContext
+      : 'lab'
+  const selectedDateValue = searchParams.get('date')
+  const occurrenceAnchor = isLocalDate(selectedDateValue)
+    ? selectedDateValue
+    : new Date()
+  const sessionOccurrences = resolveSessionOccurrences({
+    protocol: state.weeklyProtocol,
+    athleteActivities: state.athleteActivities,
+    trainingLogs: state.trainingLogs,
+    weeklyAdjustments: state.weeklyAdjustments,
+    anchorDate: occurrenceAnchor,
+  })
+  const selectedSessionId = searchParams.get('session')
+  const selectedSession = selectedSessionId
+    ? resolveDailySessionByReference(
+        sessionOccurrences,
+        selectedSessionId,
+        isLocalDate(selectedDateValue) ? selectedDateValue : undefined,
+      )
+    : null
+  const editingActivity = state.athleteActivities.find(
+    (activity) => activity.id === searchParams.get('activity'),
+  )
+  const selectedLog = state.trainingLogs.find(
+    (log) => log.id === searchParams.get('log'),
+  )
+  const selectedAdjustment = selectedLog
+    ? state.weeklyAdjustments.find(
+        (adjustment) => adjustment.triggerLogId === selectedLog.id,
+      ) ?? null
+    : null
 
   function completeInitialization(profile: FighterProfile): boolean {
     const nextState = initializeFighter(profile)
@@ -1273,7 +1517,11 @@ function App() {
   }
 
   function updateDojoSessions(dojoSessions: DojoSession[]) {
-    commit(replaceDojoSessions(state, dojoSessions))
+    commit(
+      state.weeklyProtocol
+        ? reconcileDojoSessions(state, dojoSessions)
+        : replaceDojoSessions(state, dojoSessions),
+    )
   }
 
   function startExperiment(experiment: Experiment) {
@@ -1291,6 +1539,120 @@ function App() {
     const nextState = confirmWeeklyProtocol(state)
     if (commit(nextState)) {
       navigate('/lab', false, nextState)
+    }
+  }
+
+  function returnFromTraining(
+    fallbackRoute: AppRoute,
+    fallbackSearch = '',
+    routeState = state,
+  ) {
+    const historyState = window.history.state as
+      | { fighteriumFrom?: AppRoute }
+      | null
+    if (historyState?.fighteriumFrom === fallbackRoute) {
+      window.history.back()
+      return
+    }
+    navigate(fallbackRoute, true, routeState, fallbackSearch)
+  }
+
+  function openSession(
+    session: DailySession,
+    from: TrainingReturnContext = 'lab',
+  ) {
+    navigate('/session', false, state, sessionQuery(session, from))
+  }
+
+  function openQuickLog(
+    session: DailySession,
+    from: TrainingReturnContext = 'lab',
+  ) {
+    navigate('/quick-log', false, state, sessionQuery(session, from))
+  }
+
+  function saveActivity(
+    draft: AthleteActivityInput,
+    continueToLog: boolean,
+  ) {
+    const createdActivity = editingActivity
+      ? null
+      : createAthleteActivity(draft)
+    const nextState = editingActivity
+      ? updateAthleteActivity(state, editingActivity.id, draft)
+      : addAthleteActivity(state, createdActivity as AthleteActivity)
+    if (!commit(nextState)) return
+
+    const savedActivity = editingActivity
+      ? nextState.athleteActivities.find(
+          (activity) => activity.id === editingActivity.id,
+        )
+      : createdActivity
+    if (continueToLog && savedActivity) {
+      const savedOccurrences = resolveSessionOccurrences({
+        protocol: nextState.weeklyProtocol,
+        athleteActivities: nextState.athleteActivities,
+        trainingLogs: nextState.trainingLogs,
+        weeklyAdjustments: nextState.weeklyAdjustments,
+        anchorDate: savedActivity.date,
+        includeNextWeek: false,
+      })
+      const occurrence = resolveDailySessionByReference(
+        savedOccurrences,
+        savedActivity.id,
+        savedActivity.date,
+      )
+      if (occurrence) {
+        navigate(
+          '/quick-log',
+          true,
+          nextState,
+          sessionQuery(occurrence, trainingReturnContext),
+        )
+        return
+      }
+    }
+    returnFromTraining(returnRoute, '', nextState)
+  }
+
+  function saveTraining(input: TrainingLogInput) {
+    const result = logTraining(state, input)
+    if (!result.ok) {
+      setPersistenceError(
+        result.error === 'duplicate-log'
+          ? 'This session is already recorded for this date.'
+          : 'Check the Quick Log fields and try again.',
+      )
+      return
+    }
+    if (!commit(result.state)) return
+    navigate(
+      '/week-updated',
+      false,
+      result.state,
+      `?${new URLSearchParams({
+        log: result.log.id,
+        from: trainingReturnContext,
+      }).toString()}`,
+    )
+  }
+
+  function acceptAdjustment(adjustment: WeeklyAdjustment) {
+    const nextState = acceptWeeklyAdjustment(state, adjustment.id)
+    if (commit(nextState)) navigate('/lab', false, nextState)
+  }
+
+  function keepWeek(adjustment: WeeklyAdjustment) {
+    const nextState = declineWeeklyAdjustment(state, adjustment.id)
+    if (commit(nextState)) navigate('/lab', false, nextState)
+  }
+
+  function editWeek() {
+    const nextState = selectedAdjustment
+      ? declineWeeklyAdjustment(state, selectedAdjustment.id)
+      : state
+    if (nextState === state || commit(nextState)) {
+      navigate('/plan', false, nextState)
     }
   }
 
@@ -1318,6 +1680,10 @@ function App() {
           weeklyProtocol: state.weeklyProtocol,
         }}
         onNavigate={navigate}
+        onOpenSession={(session) => openSession(session, 'lab')}
+        onLogSession={(session) => openQuickLog(session, 'lab')}
+        onAddActivity={() => navigate('/add-activity')}
+        persistenceError={persistenceError}
       />
     )
   }
@@ -1328,6 +1694,9 @@ function App() {
         profile={state.profile}
         dojoSessionCount={state.dojoSessions.length}
         onNavigate={navigate}
+        onEditDojo={() =>
+          navigate('/dojo-sessions', false, state, '?from=profile')
+        }
         onReset={resetLocalData}
       />
     )
@@ -1360,7 +1729,24 @@ function App() {
           profile={state.profile}
           sessions={state.dojoSessions}
           onChange={updateDojoSessions}
-          onContinue={() => navigate('/experiment')}
+          onContinue={() => {
+            if (['week', 'plan', 'profile'].includes(returnContext ?? '')) {
+              navigate(returnRoute)
+              return
+            }
+            navigate(
+              state.weeklyProtocol?.confirmedAt ? '/plan' : '/experiment',
+            )
+          }}
+          continueLabel={
+            returnContext === 'profile'
+              ? 'Return to Profile'
+              : ['week', 'plan'].includes(returnContext ?? '') ||
+                  state.weeklyProtocol?.confirmedAt
+                ? 'Return to Weekly Protocol'
+                : undefined
+          }
+          initialEditingId={searchParams.get('edit') ?? undefined}
         />
       )
     }
@@ -1379,10 +1765,137 @@ function App() {
           profile={state.profile}
           dojoSessions={state.dojoSessions}
           protocol={state.weeklyProtocol}
+          athleteActivities={state.athleteActivities}
+          trainingLogs={state.trainingLogs}
+          weeklyAdjustments={state.weeklyAdjustments}
+          mode={route === '/week' ? 'activation' : 'plan'}
           onProtocolChange={updateProtocol}
-          onEditDojo={() => navigate('/dojo-sessions')}
+          onEditDojo={(dojoSessionId) => {
+            const params = new URLSearchParams({
+              from: route === '/week' ? 'week' : 'plan',
+            })
+            if (dojoSessionId) params.set('edit', dojoSessionId)
+            navigate('/dojo-sessions', false, state, `?${params.toString()}`)
+          }}
+          onAddActivity={() =>
+            navigate(
+              '/add-activity',
+              false,
+              state,
+              `?from=${route === '/week' ? 'week' : 'plan'}`,
+            )
+          }
+          onEditActivity={(activityId) =>
+            navigate(
+              '/add-activity',
+              false,
+              state,
+              `?${new URLSearchParams({
+                activity: activityId,
+                from: route === '/week' ? 'week' : 'plan',
+              }).toString()}`,
+            )
+          }
+          onOpenSession={(session) =>
+            openSession(session, route === '/week' ? 'week' : 'plan')
+          }
           onConfirm={confirmWeek}
+          onReturnToLab={() => navigate('/lab')}
         />
+      )
+    }
+    if (route === '/session' && selectedSession) {
+      return (
+        <SessionDetailScreen
+          session={selectedSession}
+          onLogTraining={() =>
+            openQuickLog(selectedSession, trainingReturnContext)
+          }
+          onBack={() => returnFromTraining(returnRoute)}
+        />
+      )
+    }
+    if (route === '/add-activity') {
+      return (
+        <AddActivityScreen
+          initialValue={editingActivity}
+          defaultMartialArt={state.profile?.primaryMartialArt}
+          mode={editingActivity ? 'edit' : 'add'}
+          onSave={saveActivity}
+          onCancel={() => returnFromTraining(returnRoute)}
+        />
+      )
+    }
+    if (
+      route === '/quick-log' &&
+      selectedSession &&
+      !selectedSession.isCompleted &&
+      selectedSession.date <= toLocalDate()
+    ) {
+      const previousRoute = (
+        window.history.state as { fighteriumFrom?: AppRoute } | null
+      )?.fighteriumFrom
+      const backRoute = previousRoute === '/session' ? '/session' : returnRoute
+      const backSearch =
+        backRoute === '/session'
+          ? sessionQuery(selectedSession, trainingReturnContext)
+          : ''
+      return (
+        <QuickLogScreen
+          session={selectedSession}
+          onSave={saveTraining}
+          onBack={() => returnFromTraining(backRoute, backSearch)}
+        />
+      )
+    }
+    if (route === '/quick-log' && selectedSession) {
+      return (
+        <SessionDetailScreen
+          session={selectedSession}
+          onLogTraining={() => undefined}
+          onBack={() => returnFromTraining(returnRoute)}
+        />
+      )
+    }
+    if (route === '/week-updated' && selectedLog) {
+      return (
+        <WeekUpdatedScreen
+          log={selectedLog}
+          loadSummary={summarizeWeeklyLoad(
+            state.trainingLogs,
+            selectedLog.date,
+            state.athleteActivities,
+            state.weeklyProtocol,
+            state.weeklyAdjustments,
+          )}
+          adjustment={selectedAdjustment}
+          onAcceptAdjustment={acceptAdjustment}
+          onKeepWeek={keepWeek}
+          onEditWeek={editWeek}
+          onReturnToLab={() => navigate('/lab')}
+        />
+      )
+    }
+    if (
+      route === '/session' ||
+      route === '/quick-log' ||
+      route === '/week-updated'
+    ) {
+      return (
+        <ScreenFrame
+          eyebrow="Training"
+          title={<>Session <span>not found.</span></>}
+          description="This training link is no longer available, but your saved week is unchanged."
+        >
+          <button
+            className="primary-action flow-primary"
+            type="button"
+            onClick={() => navigate('/lab')}
+          >
+            Return to The Lab
+            <span aria-hidden="true">-&gt;</span>
+          </button>
+        </ScreenFrame>
       )
     }
     return null

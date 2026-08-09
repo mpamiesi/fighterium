@@ -941,8 +941,17 @@ h1 span {
 
 .card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 0.65rem;
+}
+
+.card-actions button {
+  display: inline-flex;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
 }
 
 .dashboard-shell {
@@ -1115,6 +1124,493 @@ h1 span {
   font-size: 0.68rem;
 }
 
+.field textarea,
+.activity-form textarea,
+.quick-log-form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid #3c4841;
+  border-radius: 0;
+  padding: 1rem;
+  background: #101412;
+  color: #f4f7f5;
+  font: inherit;
+  outline: none;
+}
+
+.field textarea:focus,
+.activity-form textarea:focus,
+.quick-log-form textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(41, 216, 229, 0.12);
+}
+
+.field-hint {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.training-screen {
+  min-width: 0;
+  padding-bottom: 7rem;
+}
+
+.session-detail-card,
+.recorded-training-card,
+.weekly-load-card,
+.adjustment-preview,
+.week-balance-result {
+  border: 1px solid #354038;
+  padding: 1.25rem;
+  background: rgba(23, 29, 26, 0.94);
+}
+
+.session-detail-card {
+  border-left: 3px solid var(--cyan);
+}
+
+.session-detail-card__header,
+.discomfort-fields__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.source-pill--athlete,
+.source-pill--dojo {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.source-pill--recommendation {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.completion-pill {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  min-height: 1.65rem;
+  border: 1px solid rgba(156, 255, 46, 0.48);
+  padding: 0.25rem 0.45rem;
+  color: var(--green);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.training-meta {
+  display: grid;
+  gap: 0;
+  margin: 1.25rem 0 0;
+}
+
+.training-meta__item {
+  display: grid;
+  gap: 0.3rem;
+  border-top: 1px solid #303a34;
+  padding: 0.8rem 0;
+}
+
+.training-meta dt {
+  color: var(--muted);
+  font-size: 0.6rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.training-meta dd {
+  margin: 0;
+  color: #eef3f0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.training-complete-status,
+.training-upcoming-status,
+.week-updated-acknowledgement {
+  display: grid;
+  gap: 0.25rem;
+  margin: 1rem 0 0;
+  border: 1px solid rgba(156, 255, 46, 0.28);
+  padding: 1rem;
+  background: rgba(156, 255, 46, 0.055);
+  color: #b7c2bc;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.training-complete-status strong,
+.week-updated-acknowledgement {
+  color: var(--green);
+}
+
+.training-upcoming-status {
+  border-color: rgba(41, 216, 229, 0.25);
+  background: rgba(41, 216, 229, 0.05);
+}
+
+.training-secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.training-secondary-actions .secondary-action {
+  margin-top: 0;
+}
+
+.activity-form,
+.quick-log-form,
+.quick-log-form__shared,
+.quick-log__sport-fields,
+.sport-details__body,
+.discomfort-fields {
+  display: grid;
+  gap: 1rem;
+}
+
+.activity-form__continue {
+  align-items: flex-start;
+  margin-top: 0.25rem;
+}
+
+.activity-date-picker {
+  position: relative;
+  display: flex;
+  min-height: 3.45rem;
+  align-items: center;
+  border: 1px solid #3c4841;
+  background: #101412;
+  color: #f4f7f5;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.activity-date-picker:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(41, 216, 229, 0.12);
+}
+
+.activity-date-picker[data-invalid='true'] {
+  border-color: #ff6b76;
+}
+
+.activity-date-picker__display {
+  min-width: 0;
+  flex: 1;
+  padding: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-date-picker__icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+  margin-right: 1rem;
+  fill: none;
+  stroke: var(--cyan);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.activity-date-picker > input[type='date'] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  opacity: 0;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.activity-form__continue > input {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+}
+
+.activity-form__continue > span {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+
+.activity-form__continue strong,
+.activity-form__continue small {
+  display: block;
+  line-height: 1.35;
+}
+
+.activity-form__continue small {
+  color: var(--muted);
+}
+
+.quick-log-form {
+  gap: 1.25rem;
+}
+
+.quick-log-form__shared,
+.quick-log-sport-section,
+.discomfort-fields {
+  border: 1px solid #354038;
+  padding: 1.15rem;
+  background: rgba(23, 29, 26, 0.92);
+}
+
+.quick-log-rpe,
+.quick-log-after,
+.training-check-fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.quick-log-rpe legend,
+.quick-log-after legend,
+.training-check-fieldset legend {
+  color: var(--cyan);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.quick-log-rpe__options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+}
+
+.quick-log-rpe__options label {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.quick-log-rpe__options input {
+  position: absolute;
+  opacity: 0;
+}
+
+.quick-log-rpe__options span {
+  display: grid;
+  min-height: 2.75rem;
+  place-items: center;
+  border: 1px solid #3b4740;
+  color: #aab5af;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.quick-log-rpe__options input:checked + span {
+  border-color: var(--green);
+  background: var(--green);
+  color: #0d110e;
+}
+
+.quick-log-rpe__options input:focus-visible + span {
+  outline: 3px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.quick-log-rpe__endpoints {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.55rem;
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+
+.quick-log-after__options {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+}
+
+.quick-log-after__options .radio-choice {
+  min-height: 2.75rem;
+}
+
+.discomfort-fields {
+  border-color: rgba(255, 141, 149, 0.28);
+}
+
+.discomfort-fields__heading h2,
+.quick-log-sport-section h2,
+.recorded-training-card h2,
+.weekly-load-card h2,
+.adjustment-preview h2,
+.week-balance-result h2 {
+  margin: 0.35rem 0;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 1.7rem;
+  text-transform: uppercase;
+}
+
+.discomfort-fields__heading p,
+.weekly-load-card p,
+.adjustment-preview > p,
+.week-balance-result p {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.55;
+}
+
+.pain-guidance {
+  border-left: 3px solid #ff8d95;
+  padding: 0.85rem 1rem;
+  background: rgba(255, 141, 149, 0.055);
+}
+
+.pain-guidance strong {
+  color: #ffc0c5;
+  font-size: 0.76rem;
+}
+
+.pain-guidance p {
+  margin: 0.35rem 0 0;
+  color: #b8c2bd;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.sport-details {
+  margin-top: 0.9rem;
+}
+
+.training-check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.training-form-actions {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.training-form-actions .primary-action {
+  margin-top: 0;
+}
+
+.recorded-training-card,
+.weekly-load-card,
+.adjustment-preview,
+.week-balance-result {
+  margin-top: 0.85rem;
+}
+
+.weekly-load-card {
+  border-left: 3px solid var(--cyan);
+}
+
+.weekly-load-card > strong {
+  display: block;
+  margin-top: 0.9rem;
+  color: var(--cyan);
+  font-size: 0.76rem;
+}
+
+.adjustment-preview {
+  border-color: rgba(156, 255, 46, 0.28);
+  border-left: 3px solid var(--green);
+}
+
+.adjustment-change {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 1rem;
+  border: 1px solid #3a463f;
+  padding: 0.9rem;
+  background: #111513;
+}
+
+.adjustment-change span {
+  color: var(--muted);
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.adjustment-change strong {
+  color: #eef3f0;
+  font-size: 0.82rem;
+}
+
+.adjustment-change p,
+.adjustment-preview__control-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.adjustment-preview__control-note {
+  margin-top: 0.8rem;
+}
+
+.protocol-card--athlete {
+  border-top-color: var(--cyan);
+  background: rgba(41, 216, 229, 0.055);
+}
+
+.protocol-card--athlete .session-source {
+  color: var(--cyan);
+}
+
+.protocol-card .completion-pill {
+  margin-top: 0.55rem;
+}
+
+.dashboard__date {
+  color: var(--cyan) !important;
+  font-weight: 600;
+}
+
+.daily-training-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.daily-training-card__purpose,
+.recovery-day-copy {
+  margin-top: 0.7rem !important;
+}
+
+.daily-training-card__action {
+  max-width: none;
+  margin-top: 1.25rem;
+}
+
+.daily-training-card__secondary {
+  margin-top: 1rem;
+}
+
+.primary-action,
+.outline-action,
+.save-action,
+.radio-choice,
+.check-choice,
+.lab-nav a {
+  min-height: 2.75rem;
+}
+
 @media (min-width: 48rem) {
   .landing {
     padding: 2rem 3rem;
@@ -1140,8 +1636,37 @@ h1 span {
   }
 
   .profile-form,
-  .schedule-form {
+  .schedule-form,
+  .activity-form,
+  .quick-log-form__shared,
+  .sport-details__body--grid,
+  .discomfort-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .discomfort-fields__heading {
+    grid-column: 1 / -1;
+  }
+
+  .quick-log-rpe__options {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+
+  .quick-log-after__options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .training-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .training-meta__item:nth-child(even) {
+    padding-left: 1rem;
+  }
+
+  .training-form-actions {
+    align-items: center;
+    flex-direction: row;
   }
 
   .protocol-controls {
