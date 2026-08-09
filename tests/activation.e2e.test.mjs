@@ -117,6 +117,24 @@ class DevToolsClient {
   }
 }
 
+function waitForProcessExit(childProcess, timeoutMs) {
+  if (childProcess.exitCode !== null || childProcess.signalCode !== null) {
+    return Promise.resolve(true)
+  }
+
+  return new Promise((resolveExit) => {
+    const handleExit = () => {
+      clearTimeout(timeout)
+      resolveExit(true)
+    }
+    const timeout = setTimeout(() => {
+      childProcess.removeListener('exit', handleExit)
+      resolveExit(false)
+    }, timeoutMs)
+    childProcess.once('exit', handleExit)
+  })
+}
+
 async function evaluate(client, sessionId, expression) {
   const response = await client.send(
     'Runtime.evaluate',
@@ -151,6 +169,21 @@ function buttonExpression(label) {
     const button = [...document.querySelectorAll('button')]
       .find((element) => element.textContent.includes(${JSON.stringify(label)}));
     if (!button) throw new Error('Missing button: ${label}');
+    button.click();
+    return true;
+  })()`
+}
+
+function protocolCardButtonExpression(source, label) {
+  return `(() => {
+    const card = [...document.querySelectorAll('.protocol-card')]
+      .find((element) => element.querySelector('.session-source')
+        ?.textContent.trim() === ${JSON.stringify(source)});
+    const button = [...(card?.querySelectorAll('button') ?? [])]
+      .find((element) => element.textContent.trim() === ${JSON.stringify(label)});
+    if (!button) {
+      throw new Error('Missing ${label} action for ${source}');
+    }
     button.click();
     return true;
   })()`
@@ -209,23 +242,25 @@ test('visible CTAs complete activation and refresh restores The Lab', async (t) 
   let client
 
   t.after(async () => {
-    const browserExited = new Promise((resolveExit) => {
-      if (browserProcess.exitCode !== null) {
-        resolveExit(true)
-        return
-      }
-      const timeout = setTimeout(() => resolveExit(false), 5_000)
-      browserProcess.once('exit', () => {
-        clearTimeout(timeout)
-        resolveExit(true)
-      })
-    })
-    try {
-      await client?.send('Browser.close')
-    } catch {
-      browserProcess.kill()
+    if (
+      client &&
+      browserProcess.exitCode === null &&
+      browserProcess.signalCode === null
+    ) {
+      await Promise.race([
+        client.send('Browser.close').catch(() => undefined),
+        new Promise((resolveClose) => setTimeout(resolveClose, 2_000)),
+      ])
     }
-    const exited = await browserExited
+    let exited = await waitForProcessExit(browserProcess, 2_000)
+    if (
+      !exited &&
+      browserProcess.exitCode === null &&
+      browserProcess.signalCode === null
+    ) {
+      browserProcess.kill()
+      exited = await waitForProcessExit(browserProcess, 5_000)
+    }
     client?.close()
     await server.close()
     const resolvedTemp = resolve(tmpdir())
@@ -235,6 +270,7 @@ test('visible CTAs complete activation and refresh restores The Lab', async (t) 
       (resolvedProfile.startsWith(`${resolvedTemp}\\`) ||
         resolvedProfile.startsWith(`${resolvedTemp}/`))
     ) {
+      await new Promise((resolveShutdown) => setTimeout(resolveShutdown, 750))
       await rm(resolvedProfile, { recursive: true, force: true })
     }
   })
@@ -277,6 +313,221 @@ test('visible CTAs complete activation and refresh restores The Lab', async (t) 
   await waitForExpression(client, sessionId, `document.body.textContent.includes('Start this experiment')`)
   await evaluate(client, sessionId, buttonExpression('Start this experiment'))
   await waitForExpression(client, sessionId, `document.body.textContent.includes('Confirm my week')`)
+
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const state = JSON.parse(localStorage.getItem('fighterium.state'));
+      const now = new Date();
+      const today = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
+        .format(now);
+      const localDate = [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0'),
+      ].join('-');
+      state.weeklyProtocol.sessions = state.weeklyProtocol.sessions.map(
+        (session) => ({ ...session, weekday: today }),
+      );
+      state.athleteActivities = [
+        ...(state.athleteActivities ?? []),
+        {
+          id: 'activity-e2e-football',
+          category: 'Football',
+          sport: 'Football',
+          date: localDate,
+          startTime: '17:00',
+          expectedDurationMinutes: 60,
+          intensity: 'Moderate',
+          details: {
+            category: 'Football',
+            sessionType: 'Training',
+            physicalEmphasis: 'Balanced',
+          },
+          expectedLoad: 300,
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      ];
+      localStorage.setItem('fighterium.state', JSON.stringify(state));
+      return true;
+    })()`,
+  )
+  const setupWeekReloaded = client.waitFor('Page.loadEventFired', sessionId)
+  await client.send('Page.reload', {}, sessionId)
+  await setupWeekReloaded
+  await waitForExpression(
+    client,
+    sessionId,
+    `document.body.textContent.includes('Confirm my week')`,
+  )
+
+  const protocolCards = await evaluate(
+    client,
+    sessionId,
+    `[
+      ...document.querySelectorAll('.protocol-card'),
+    ].map((card) => ({
+      source: card.querySelector('.session-source')?.textContent.trim(),
+      actions: [...card.querySelectorAll('button')].map((button) =>
+        button.textContent.trim()
+      ),
+    }))`,
+  )
+  assert.ok(
+    protocolCards.some((card) => card.source === 'Dojo Session'),
+    'The setup week should render its Dojo Session',
+  )
+  assert.ok(
+    protocolCards.some(
+      (card) => card.source === 'Fighterium recommendation',
+    ),
+    'The setup week should render a Fighterium recommendation',
+  )
+  assert.ok(
+    protocolCards.some((card) => card.source === 'Athlete-added'),
+    'The setup week should render an athlete-added activity',
+  )
+  assert.equal(
+    protocolCards.every((card) => card.actions.includes('Edit')),
+    true,
+    `Every setup-week card should be editable: ${JSON.stringify(protocolCards)}`,
+  )
+
+  await evaluate(
+    client,
+    sessionId,
+    protocolCardButtonExpression('Fighterium recommendation', 'Edit'),
+  )
+  await waitForExpression(
+    client,
+    sessionId,
+    `Boolean(
+      document.querySelector('#protocol-sport') &&
+      document.querySelector('#protocol-session-type')
+    )`,
+  )
+  assert.deepEqual(
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const sport = document.querySelector('#protocol-sport');
+        const sessionType = document.querySelector('#protocol-session-type');
+        return {
+          sportEditable: Boolean(sport && !sport.disabled && !sport.readOnly),
+          sessionTypeEditable: Boolean(
+            sessionType && !sessionType.disabled && !sessionType.readOnly
+          ),
+        };
+      })()`,
+    ),
+    { sportEditable: true, sessionTypeEditable: true },
+  )
+  const editedSessionType = 'Custom recovery reset'
+  await evaluate(
+    client,
+    sessionId,
+    setValueExpression('#protocol-session-type', editedSessionType),
+  )
+  await evaluate(client, sessionId, buttonExpression('Save changes'))
+  await waitForExpression(
+    client,
+    sessionId,
+    `[
+      ...document.querySelectorAll('.protocol-card'),
+    ].some((card) =>
+      card.querySelector('.session-source')?.textContent.trim()
+        === 'Fighterium recommendation' &&
+      card.textContent.includes(${JSON.stringify(editedSessionType)})
+    )`,
+  )
+
+  await evaluate(
+    client,
+    sessionId,
+    protocolCardButtonExpression('Dojo Session', 'Edit'),
+  )
+  await waitForExpression(
+    client,
+    sessionId,
+    `location.pathname === '/dojo-sessions' &&
+      document.body.textContent.includes('Edit Dojo Session') &&
+      Boolean(document.querySelector('#dojo-start-time'))`,
+  )
+  const editedDojoStartTime = '21:15'
+  await evaluate(
+    client,
+    sessionId,
+    setValueExpression('#dojo-start-time', editedDojoStartTime),
+  )
+  await evaluate(client, sessionId, buttonExpression('Save changes'))
+  await waitForExpression(
+    client,
+    sessionId,
+    `[
+      ...document.querySelectorAll('button'),
+    ].some((button) =>
+      button.textContent.includes('Return to Weekly Protocol') &&
+      !button.disabled
+    )`,
+  )
+  await evaluate(
+    client,
+    sessionId,
+    buttonExpression('Return to Weekly Protocol'),
+  )
+  await waitForExpression(
+    client,
+    sessionId,
+    `location.pathname === '/week' &&
+      [...document.querySelectorAll('.protocol-card')].some((card) =>
+        card.querySelector('.session-source')?.textContent.trim()
+          === 'Fighterium recommendation' &&
+        card.textContent.includes(${JSON.stringify(editedSessionType)})
+      )`,
+  )
+
+  await evaluate(
+    client,
+    sessionId,
+    protocolCardButtonExpression('Athlete-added', 'Edit'),
+  )
+  await waitForExpression(
+    client,
+    sessionId,
+    `location.pathname === '/add-activity' &&
+      Boolean(document.querySelector('.activity-form__continue input[type=checkbox]'))`,
+  )
+  assert.equal(
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector(
+        '.activity-form__continue input[type=checkbox]'
+      ).checked`,
+    ),
+    false,
+    'Editing a past or today activity must not opt into Quick Log by default',
+  )
+  const editedActivityDuration = 80
+  await evaluate(
+    client,
+    sessionId,
+    setValueExpression('[id$="-duration"]', editedActivityDuration),
+  )
+  await evaluate(client, sessionId, buttonExpression('Save changes'))
+  await waitForExpression(
+    client,
+    sessionId,
+    `location.pathname === '/week' &&
+      [...document.querySelectorAll('.protocol-card')].some((card) =>
+        card.querySelector('.session-source')?.textContent.trim()
+          === 'Athlete-added' &&
+        card.textContent.includes(${JSON.stringify(`${editedActivityDuration} min`)})
+      )`,
+  )
   await evaluate(client, sessionId, buttonExpression('Confirm my week'))
   await waitForExpression(client, sessionId, `document.body.textContent.includes('The Lab is ready')`)
 

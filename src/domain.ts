@@ -227,7 +227,10 @@ export function generateWeeklyProtocol(
   )
     .slice(0, countByDose[dose])
     .map((blueprint, index) => ({
-      id: `complementary-${dose.toLowerCase()}-${index}`,
+      // Recommendation identity belongs to its blueprint slot, not the
+      // currently selected dose. Keeping this stable preserves completion
+      // and adjustment links when the athlete changes training support.
+      id: `complementary-recommendation-${index}`,
       source: 'complementary',
       weekday: placementDays[index % placementDays.length],
       startTime: defaultTimes[blueprint.sport],
